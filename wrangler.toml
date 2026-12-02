@@ -1,0 +1,15 @@
+name = "yeekee-sync"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+ALLOW_ORIGIN = "https://huaymungmee.com"
+# ตั้ง SECRET เป็น Secret ใน Cloudflare Dashboard (Settings → Variables and Secrets) ไม่ต้องใส่ในไฟล์นี้
+
+[[d1_databases]]
+binding = "DB"
+database_name = "yeekee-sync"
+database_id = "194bc0d8-a81a-41cf-8c6c-f64cfba2615c"
+
+[triggers]
+crons = ["17 20 * * *"]   # 03:17 เวลาไทย ลบข้อมูลเก่ากว่า 60 วัน
