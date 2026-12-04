@@ -37,14 +37,33 @@ async function ingest(req, env) {
   const rows = p.rows.slice(0, 400);
   let stmts = [];
 
+  // --- แก้ปัญหาข้ามเที่ยงคืน ---
+  // ยี่กี m นาที มีวันละ 1440/m รอบ รอบสุดท้ายออก 00:00 (เป็นของเมื่อวาน)
+  // บอทในกลุ่มชอบส่งผลรอบเมื่อวานปนมาในข้อความหลังเที่ยงคืน (หัวข้อความเป็นวันใหม่)
+  // และบางทีนับรอบต่อจากเมื่อวาน (เช่น 145 แทนรอบ 1)
+  const m = parseInt(String(p.type).replace(/\D/g, ''), 10) || 5;
+  const perDay = Math.round(1440 / m);
+  const nowB = new Date(Date.now() + BKK_OFFSET);
+  const nowMin = nowB.getUTCHours() * 60 + nowB.getUTCMinutes();
+  const prevDay = (d) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+  const fix = (r, isResult) => {
+    let round = r.round, d = p.date;
+    if (round > perDay) round = round - perDay;               // 145 → 1
+    const at = round * m;                                      // นาทีของวันที่รอบนี้ปิด (1440 = เที่ยงคืน)
+    if (at >= 1440) d = prevDay(p.date);                       // รอบ 00:00 = รอบสุดท้ายของเมื่อวาน
+    else if (isResult && p.date === todayBkk() && at > nowMin + 20) d = prevDay(p.date); // ผลที่ยังไม่ถึงเวลา = ของเมื่อวาน
+    return { ...r, round, d };
+  };
+
   if (p.kind === 'results') {
     const q = env.DB.prepare(
       `INSERT INTO results (type, d, round, t, four, two) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
        ON CONFLICT(type, d, round) DO UPDATE SET t=excluded.t, four=excluded.four, two=excluded.two`
     );
     stmts = rows
-      .filter((r) => Number.isInteger(r.round) && /^\d{4}$/.test(r.four) && /^\d{2}$/.test(r.two))
-      .map((r) => q.bind(p.type, p.date, r.round, String(r.time || ''), r.four, r.two));
+      .filter((r) => Number.isInteger(r.round) && r.round > 0 && /^\d{4}$/.test(r.four) && /^\d{2}$/.test(r.two))
+      .map((r) => fix(r, true))
+      .map((r) => q.bind(p.type, r.d, r.round, String(r.time || ''), r.four, r.two));
   } else if (p.kind === 'tips') {
     const q = env.DB.prepare(
       `INSERT INTO tips (type, d, round, close_t, three, two, win, rood) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -52,8 +71,9 @@ async function ingest(req, env) {
     );
     const clean = (s) => String(s || '').replace(/[^\d,]/g, '').slice(0, 120);
     stmts = rows
-      .filter((r) => Number.isInteger(r.round))
-      .map((r) => q.bind(p.type, p.date, r.round, String(r.close || '').slice(0, 5), clean(r.three), clean(r.two), clean(r.win), clean(r.rood)));
+      .filter((r) => Number.isInteger(r.round) && r.round > 0)
+      .map((r) => fix(r, false))
+      .map((r) => q.bind(p.type, r.d, r.round, String(r.close || '').slice(0, 5), clean(r.three), clean(r.two), clean(r.win), clean(r.rood)));
   } else {
     return json(env, { error: 'bad kind' }, 400, 'no-store');
   }
